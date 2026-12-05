@@ -95,6 +95,37 @@ export const useStore = create((set, get) => ({
       const decoder = new TextDecoder();
       let buffer = '';
 
+      const processLine = (line) => {
+        if (!line.startsWith('data: ')) return null;
+        const msg = JSON.parse(line.replace('data: ', ''));
+        if (msg.type === 'progress') {
+          set({ loadingProgress: msg.value, loadingText: msg.text });
+        } else if (msg.type === 'result') {
+          const data = msg.data;
+          set({
+            nodes: data.nodes,
+            zones: data.zones,
+            edgesSrc: data.edges_src || [],
+            edgesDst: data.edges_dst || [],
+            isLoading: false,
+            loadingProgress: 100,
+          });
+          if (!baseline) {
+            set({ baseline: data, activeView: 'graph' });
+            fetch(`${API_BASE}/api/insights/${gId}`)
+              .then(r => r.json())
+              .then(ins => set({ zoneInsights: ins }))
+              .catch(e => console.error('Insights fetch failed', e));
+          } else {
+            set({ scenario: data, isComparing: true, activeView: 'map' });
+          }
+          return 'done';
+        } else if (msg.type === 'error') {
+          throw new Error(msg.message);
+        }
+        return null;
+      };
+
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -102,37 +133,13 @@ export const useStore = create((set, get) => ({
         const lines = buffer.split('\n\n');
         buffer = lines.pop();
         for (const line of lines) {
-          if (!line.startsWith('data: ')) continue;
-          const msg = JSON.parse(line.replace('data: ', ''));
-          if (msg.type === 'progress') set({ loadingProgress: msg.value, loadingText: msg.text });
-          else if (msg.type === 'result') {
-            const data = msg.data;
-            
-            // Set global active data immediately
-            set({ 
-              nodes: data.nodes, 
-              zones: data.zones, 
-              edgesSrc: data.edges_src || [], 
-              edgesDst: data.edges_dst || [],
-              isLoading: false, 
-              loadingProgress: 100 
-            });
-            
-            if (!baseline) {
-              set({ baseline: data, activeView: 'graph' });
-              // Background fetch for insights
-              fetch(`${API_BASE}/api/insights/${gId}`)
-                .then(r => r.json())
-                .then(ins => set({ zoneInsights: ins }))
-                .catch(e => console.error('Insights fetch failed', e));
-            } else {
-              set({ scenario: data, isComparing: true, activeView: 'map' });
-            }
-            return;
-          } else if (msg.type === 'error') throw new Error(msg.message);
+          if (processLine(line) === 'done') return;
         }
       }
-      set({ isLoading: false, loadingProgress: 100 });
+      if (buffer && buffer.trim()) {
+        if (processLine(buffer.trim()) === 'done') return;
+      }
+      throw new Error('Prediction stream ended before simulation results arrived.');
     } catch (err) {
       console.error('Prediction Error:', err);
       set({ isLoading: false, error: err.message, activeView: 'upload' });

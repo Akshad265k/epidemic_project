@@ -4,6 +4,7 @@ import json
 import uuid
 import time
 import io
+import asyncio
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -354,14 +355,28 @@ async def predict(req: dict = Body(...)):
             model.ode_func.forward = policy_forward
             
             try:
-                with torch.no_grad():
-                    traj = model(
-                        x0,
-                        nf,
-                        g["edge_index"],
-                        ea,
-                        T_SPAN,
-                    )
+                def run_ode():
+                    with torch.no_grad():
+                        return model(
+                            x0,
+                            nf,
+                            g["edge_index"],
+                            ea,
+                            T_SPAN,
+                        )
+
+                ode_task = asyncio.create_task(asyncio.to_thread(run_ode))
+                pct = 15
+                while not ode_task.done():
+                    yield f"data: {json.dumps({'type': 'progress', 'value': pct, 'text': 'Integrating Neural ODE trajectory...'})}\n\n"
+                    pct = min(80, pct + 3)
+                    try:
+                        await asyncio.wait_for(asyncio.shield(ode_task), timeout=2.5)
+                    except asyncio.TimeoutError:
+                        pass
+                traj = await ode_task
+
+                yield f"data: {json.dumps({'type': 'progress', 'value': 85, 'text': 'Packaging 11k node trajectories...'})}\n\n"
 
             finally:
                 # Always restore the original forward to avoid side effects
