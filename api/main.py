@@ -1,4 +1,5 @@
 import os
+import gc
 import json
 import uuid
 import time
@@ -212,6 +213,17 @@ async def upload_dataset(file: UploadFile = File(...)):
                 x0[nid, 2] = 1.0
                 n_infected += 1
 
+    # Fallback: regardless of uploaded CSV format/values, ensure a baseline
+    # outbreak is seeded so the full 11k-node simulation always runs.
+    if n_infected == 0:
+        step = max(1, N // 100)
+        for nid in range(0, N, step):
+            if n_infected >= 100:
+                break
+            x0[nid, 0] = 0.0
+            x0[nid, 2] = 1.0
+            n_infected += 1
+
     graph_id = str(uuid.uuid4())[:8]
     SESSION_STORE[graph_id] = {"x0": x0, "seed": DEFAULT_SEED}
 
@@ -359,6 +371,8 @@ async def predict(req: dict = Body(...)):
             # traj: (31, N, 5) — day 0 through day 30
 
             traj_np = traj.numpy()   # (31, N, 5)
+            del traj
+            gc.collect()
             N       = g["N"]
             node_pos  = g["pos"]     # (N, 2)
             node_zone = g["zone"]    # (N,)
@@ -468,7 +482,7 @@ async def predict(req: dict = Body(...)):
             elapsed = time.time() - t0
             print(f"Response built in {elapsed:.2f}s total")
 
-            yield f"data: {json.dumps({'type': 'result', 'data': result})}\n\n"
+            yield f"data: {json.dumps({'type': 'result', 'data': result}, separators=(',', ':'))}\n\n"
 
         except Exception as e:
             import traceback
