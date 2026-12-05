@@ -9,7 +9,8 @@ import torch.nn.functional as F
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, UploadFile, File, Body, HTTPException
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from torch_geometric.nn import GATv2Conv
 from torchdiffeq import odeint
@@ -110,15 +111,20 @@ class EpidemicNODE(nn.Module):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# STARTUP — load graphs and model once
+# STARTUP — load graph(s) and model once
 # ─────────────────────────────────────────────────────────────────────────────
 print("Loading graphs...")
 GRAPH_STORE = {}
-for fname in sorted(os.listdir(GRAPHS_DIR)):
+load_all = os.environ.get("LOAD_ALL_GRAPHS", "0") == "1"
+target_files = sorted(os.listdir(GRAPHS_DIR)) if load_all else ["graph_seed99.pt"]
+for fname in target_files:
     if not fname.endswith(".pt"):
         continue
+    fpath = os.path.join(GRAPHS_DIR, fname)
+    if not os.path.isfile(fpath):
+        continue
     seed = int(fname.replace("graph_seed", "").replace(".pt", ""))
-    g    = torch.load(os.path.join(GRAPHS_DIR, fname), map_location=device, weights_only=False)
+    g    = torch.load(fpath, map_location=device, weights_only=False)
     GRAPH_STORE[seed] = {
         "edge_index": g.edge_index,
         "edge_attr":  g.edge_attr,
@@ -514,7 +520,25 @@ def get_insights(graph_id: str):
     }
 
 
+# ── Serve built frontend (for production / Docker single-container deploy) ────
+FRONTEND_DIST = os.path.join(PROJECT_ROOT, "frontend", "dist")
+if os.path.isdir(FRONTEND_DIST):
+    assets_dir = os.path.join(FRONTEND_DIST, "assets")
+    if os.path.isdir(assets_dir):
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+    @app.get("/{full_path:path}")
+    def serve_spa(full_path: str):
+        if full_path.startswith("api/") or full_path == "health":
+            raise HTTPException(404, "Not found")
+        candidate = os.path.join(FRONTEND_DIST, full_path)
+        if full_path and os.path.isfile(candidate):
+            return FileResponse(candidate)
+        return FileResponse(os.path.join(FRONTEND_DIST, "index.html"))
+
+
 # ── Run directly ──────────────────────────────────────────────────────────────
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000, reload=False)
+    port = int(os.environ.get("PORT", 8000))
+    uvicorn.run(app, host="0.0.0.0", port=port, reload=False)

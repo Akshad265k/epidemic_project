@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { uploadDataset } from './utils/api';
+import { uploadDataset, API_BASE } from './utils/api';
 
 export const useStore = create((set, get) => ({
   // --- View ---
@@ -84,7 +84,7 @@ export const useStore = create((set, get) => ({
         set({ graphId: gId, nNodes: uploadResult.n_nodes, nInfected: uploadResult.n_infected });
       }
 
-      const response = await fetch('http://localhost:8000/api/predict', {
+      const response = await fetch(`${API_BASE}/api/predict`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ graph_id: gId, interventions, zone_interventions: zoneInterventions }),
@@ -121,7 +121,7 @@ export const useStore = create((set, get) => ({
             if (!baseline) {
               set({ baseline: data, activeView: 'graph' });
               // Background fetch for insights
-              fetch(`http://localhost:8000/api/insights/${gId}`)
+              fetch(`${API_BASE}/api/insights/${gId}`)
                 .then(r => r.json())
                 .then(ins => set({ zoneInsights: ins }))
                 .catch(e => console.error('Insights fetch failed', e));
