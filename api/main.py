@@ -111,15 +111,20 @@ class EpidemicNODE(nn.Module):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# STARTUP — load graphs and model once
+# STARTUP — load graph(s) and model once
 # ─────────────────────────────────────────────────────────────────────────────
 print("Loading graphs...")
 GRAPH_STORE = {}
-for fname in sorted(os.listdir(GRAPHS_DIR)):
+load_all = os.environ.get("LOAD_ALL_GRAPHS", "0") == "1"
+target_files = sorted(os.listdir(GRAPHS_DIR)) if load_all else ["graph_seed99.pt"]
+for fname in target_files:
     if not fname.endswith(".pt"):
         continue
+    fpath = os.path.join(GRAPHS_DIR, fname)
+    if not os.path.isfile(fpath):
+        continue
     seed = int(fname.replace("graph_seed", "").replace(".pt", ""))
-    g    = torch.load(os.path.join(GRAPHS_DIR, fname), map_location=device, weights_only=False)
+    g    = torch.load(fpath, map_location=device, weights_only=False)
     GRAPH_STORE[seed] = {
         "edge_index": g.edge_index,
         "edge_attr":  g.edge_attr,
